@@ -409,14 +409,21 @@ const fontImg = new Image();
 fontImg.onload = () => { renderer = new OSD.OsdRenderer(fontImg); };
 fontImg.src = window.OSD_FONT;
 
-function drawBackground(c, w, h) {
+let synth = null;
+// Штучний фон — вид з камери дрона за поточними даними симуляції (s — SIM.sample)
+function drawSynth(c, w, h, s, t, width) {
+  if (!synth) synth = new SynthBG();
+  const mLon = 111320 * Math.cos(P.homeLat * Math.PI / 180);
+  synth.render(c, w, h, {
+    x: (s.lon - P.homeLon) * mLon, y: (s.lat - P.homeLat) * 111320, z: s.altRel,
+    hdg: s.heading, pitch: s.pitch + (+P.camTilt || 0), roll: s.roll, time: t,
+  }, { fov: +P.camFov || 90, width });
+}
+function drawBackground(c, w, h, hiRes) {
   if (media.kind === 'video' && video.readyState >= 2) c.drawImage(video, 0, 0, w, h);
   else if (media.kind === 'image' && media.img) c.drawImage(media.img, 0, 0, w, h);
-  else {
-    const gr = c.createLinearGradient(0, 0, 0, h);
-    gr.addColorStop(0, '#4A6A8A'); gr.addColorStop(0.5, '#9FB4C4'); gr.addColorStop(0.5, '#56603F'); gr.addColorStop(1, '#2F3524');
-    c.fillStyle = gr; c.fillRect(0, 0, w, h);
-  }
+  else if (sampleNow) drawSynth(c, w, h, sampleNow, getT(), hiRes ? Math.min(w, 1920) : (+P.bgRes || 800));
+  else { c.fillStyle = '#5A7A9A'; c.fillRect(0, 0, w, h); }
 }
 function computeFrame(t) {
   const ts = t - (+P.armAt || 0);
@@ -429,8 +436,8 @@ function computeFrame(t) {
 function render() {
   const t = getT();
   const w = view.width, h = view.height;
-  drawBackground(ctx, w, h);
   if (sim) computeFrame(t);
+  drawBackground(ctx, w, h, false);
   if (renderer && frame && showOsd) {
     placed = renderer.draw(ctx, frame, profile(), w, h, { edit: editMode && !recorder, drag, gx: guides.gx, gy: guides.gy, selected: selectedKey });
   }
@@ -531,8 +538,8 @@ function exportPng(osdOnly, toClipboard) {
   // скрін у роздільності кадру (відео / фото), без сітки й рамок редагування
   const c = document.createElement('canvas'); c.width = view.width; c.height = view.height;
   const x = c.getContext('2d');
-  if (!osdOnly) drawBackground(x, c.width, c.height);
   computeFrame(getT());
+  if (!osdOnly) drawBackground(x, c.width, c.height, true);
   if (renderer && (showOsd || osdOnly)) renderer.draw(x, frame, profile(), c.width, c.height, {});
   c.toBlob(b => {
     if (toClipboard) {

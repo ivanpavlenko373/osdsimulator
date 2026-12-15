@@ -99,7 +99,7 @@ details[open] summary { margin-bottom: 8px; }
   <header>
     <div class="brand"><b>Company</b> OSD Simulator</div>
     <button class="primary" id="btnMedia">Фон: відео або фото…</button>
-    <button id="btnNoMedia" title="Прибрати фон">Без фону</button>
+    <button id="btnNoMedia" title="Прибрати відео / фото: вид з камери дрона за симуляцією">Штучний фон</button>
     <input type="file" id="fileMedia" accept="video/*,image/*" hidden>
     <div class="sp"></div>
     <button id="btnOsd" class="on" title="Показати / сховати OSD">OSD</button>
@@ -238,6 +238,13 @@ details[open] summary { margin-bottom: 8px; }
         <label class="f"><span>Повернення</span><select data-p="modeRtl" class="modes"></select></label>
         <label class="f"><span>Посадка</span><select data-p="modeLand" class="modes"></select></label>
       </div>
+      <h3>Камера (штучний фон)</h3>
+      <div class="grid three">
+        <label class="f"><span>Кут огляду, °</span><input type="number" data-p="camFov" min="30" max="150" step="5"></label>
+        <label class="f"><span>Нахил, °</span><input type="number" data-p="camTilt" min="-90" max="45" step="1"></label>
+        <label class="f"><span>Якість</span><select data-p="bgRes"><option value="480">Швидко</option><option value="800">Добре</option><option value="1280">Найкраще</option></select></label>
+      </div>
+      <div class="muted" style="margin-top:4px">Нахил: мінус — камера дивиться вниз. Скрін завжди рендериться в повній якості.</div>
       <h3>Точка дому й попередження</h3>
       <div class="grid">
         <label class="f"><span>Широта</span><input type="number" data-p="homeLat" step="0.0001"></label>
@@ -282,6 +289,7 @@ details[open] summary { margin-bottom: 8px; }
 <script src="font.js"></script>
 <script src="osd.js"></script>
 <script src="sim.js"></script>
+<script src="bg.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -105,6 +105,7 @@ function defaults() {
     // політ
     flightMin: 25, armAt: 5, alt: 120, speed: 60, course: 45, loiterPct: 15, climb: 3, descent: 1.5, accel: 2.0, turb: 0.4,
     modeClimb: 'ALT_HOLD', modeCruise: 'AUTO', modeLoiter: 'LOITER', modeRtl: 'RTL', modeLand: 'LAND',
+    camFov: 90, camTilt: -10, bgRes: 800,
     phClimb: true, phCruise: true, phLoiter: true, phRtl: true, phLand: true, startPct: 100, startTimer: 0,
     homeLat: 48.4647, homeLon: 35.0462, lowCell: 0, seed: 7,
     events: [],          // [{ t: секунд від ARM, text }]
