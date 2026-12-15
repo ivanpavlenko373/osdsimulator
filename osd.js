@@ -1,4 +1,4 @@
-// OSD у стилі Walksnail (шрифт INAV) — порт src/core/Osd.cpp і src/app/OsdCanvas.cpp з Company Starlink Multios.
+// OSD у стилі Walksnail (шрифт INAV).
 // Тут лише чисті функції; стан і малювання на канвас — OsdRenderer нижче.
 (function (global) {
 'use strict';
@@ -95,7 +95,7 @@ function ahiCell(dx, rollDeg, pitchDeg, aspect) {
 const COLORS = ['#FFFFFF', '#00FF00', '#FFAC00', '#FF0000'];
 const White = 0, Ok = 1, Warn = 2, Err = 3;
 
-// Елементи (порядок = меню Наземки)
+// Елементи (порядок = порядок у меню)
 const ITEMS = [
   { key: 'i_time', title: 'Час польоту', group: 'flight' },
   { key: 'i_mode', title: 'Режим польоту', group: 'flight' },
@@ -124,7 +124,7 @@ const ITEMS = [
 const GROUPS = { flight: 'Політ', battery: 'Батарея', horizon: 'Горизонт і приціл', sl: 'Тарілка Starlink' };
 const findItem = k => ITEMS.find(d => d.key === k);
 
-// Розкладка профілю «Company» — з release/settings.json Наземки (OsdProfiles → Company, LayoutVersion 3)
+// Типова розкладка профілю «Company»
 const COMPANY_LAYOUT = {
   i_alt: [true, 0.925, 0.14998, 'mav'], i_bat: [true, 0.01818, 0.62572], i_batpct: [true, 0.925, 0.37494],
   i_cell: [true, 0.01818, 0.57573], i_cross: [true, 0.5, 0.5], i_curr: [true, 0.925, 0.60001], i_gspd: [true, 0.925, 0.24996, 'mav'],
@@ -154,7 +154,7 @@ function profileToJson(p) {
   raw.Items = items;
   return raw;
 }
-// JSON профілю («OSD <назва>.json») або settings.json Наземки (OsdProfiles + OsdProfileActive) → профілі
+// JSON профілю («OSD <назва>.json») або файл зі списком профілів (OsdProfiles + OsdProfileActive) → профілі
 function profilesFromJson(obj) {
   const list = [];
   const one = (src) => {
@@ -312,7 +312,7 @@ function geoBearing(la1, lo1, la2, lo2) {
   return (deg(Math.atan2(y, x)) + 360) % 360;
 }
 
-// ---- кадр OSD (State::update без накопичення: усе потрібне приходить готовим із симуляції) ----
+// ---- кадр OSD: усе потрібне приходить готовим із симуляції ----
 // inp: { alive, armed, flightS, modeText, altRel, groundSpeed(m/s), voltage, current, batteryPercent, consumedMah, roll, pitch,
 //        lat, lon, homeLat, homeLon, heading, cells, tripM, message, messageAge(s), sl: {...} }
 // ov: ручні значення { key: value } — підмінюють уже пораховане
@@ -395,7 +395,7 @@ function buildFrame(inp, profile, ov) {
   return f;
 }
 
-// ---- малювання (OsdCanvas) ----
+// ---- малювання ----
 class OsdRenderer {
   constructor(img) {
     this.sheet = img;
@@ -404,7 +404,7 @@ class OsdRenderer {
     this.count = 256 * Math.floor(img.width / this.gw);
     this.tinted = [img];
     for (let c = 1; c < 4; ++c) {
-      // аркуш одноколірний: кольоровий текст — білий гліф × колір (OsdCanvas::sheet)
+      // аркуш одноколірний: кольоровий текст — білий гліф × колір
       const cv = document.createElement('canvas');
       cv.width = img.width; cv.height = img.height;
       const x = cv.getContext('2d');
@@ -429,7 +429,7 @@ class OsdRenderer {
     ctx.font = `bold ${Math.max(4, Math.round(13.5 * s))}px Arial, Helvetica, sans-serif`;
     ctx.textBaseline = 'alphabetic';
     const px = Math.max(4, Math.round(13.5 * s));
-    const asc = px * 0.905;     // ascent шрифту (QFontMetricsF::ascent), не гліфа
+    const asc = px * 0.905;     // ascent шрифту, не гліфа
     ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.lineWidth = Math.max(1, 1.6 * s); ctx.strokeStyle = '#000'; ctx.fillStyle = '#74C884';
     for (const [t, top] of [['Gnd', 0.20], ['Spd', 0.50]]) {
       const tw = ctx.measureText(t).width;

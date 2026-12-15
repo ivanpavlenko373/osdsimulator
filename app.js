@@ -157,7 +157,7 @@ function renderSummary() {
   else if (s.maxThrottle > 85) html += '<div class="warn">⚠ Газ доходить до ' + f1(s.maxThrottle, 0) + ' % — мало запасу на маневр.</div>';
   if (fin(s.depletedAt)) html += `<div class="err">⚠ АКБ сідає нижче ${SIM.CHEM[P.chem].cutoff.toFixed(2)} В/комірку на ${fmtT(s.depletedAt)} польоту — раніше, ніж закінчиться заданий час.</div>`;
   if (s.hoverThrottle < 25) html += '<div class="warn">Газ у висінні нижче 25 % — пропелер або KV завеликі для такої ваги.</div>';
-  if (s.cellsOsd !== s.cellsReal) html += `<div class="warn">OSD Наземки рахує банки як ⌈U/4,25⌉ = ${s.cellsOsd}S (насправді ${s.cellsReal}S) — напруга комірки на OSD буде така сама, як у справжньому польоті.</div>`;
+  if (s.cellsOsd !== s.cellsReal) html += `<div class="warn">OSD рахує банки як ⌈U/4,25⌉ = ${s.cellsOsd}S (насправді ${s.cellsReal}S) — напруга комірки на OSD буде така сама, як у справжньому польоті.</div>`;
   $('#summary').innerHTML = html;
   const a = d.auto;
   $('#autoVals').textContent = `Авто: Rm ${a.Rm.toFixed(3)} Ом · I0 ${a.I0.toFixed(2)} А · CdA ${a.CdA.toFixed(3)} м² · Ct ${a.ct.toFixed(3)} · Cp ${a.cp.toFixed(3)} · опір комірки ${a.Rcell.toFixed(2)} мОм`;
@@ -620,7 +620,7 @@ $('#fileProject').onchange = async e => {
   try {
     const s = JSON.parse(await f.text());
     if (s.app !== 'company-osd-sim') {
-      const r = OSD.profilesFromJson(s);       // може, це профіль OSD або settings.json
+      const r = OSD.profilesFromJson(s);       // може, це файл профілю OSD
       if (r.list.length) { r.list.forEach(p => { p.name = uniqueName(p.name); profiles.push(p); }); activeProfile = r.list[0].name; renderProfiles(); save(); return toast('Це профіль OSD — додано'); }
       return toast('Це не файл проєкту');
     }
