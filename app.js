@@ -252,6 +252,11 @@ function bindParams() {
   $$('.modes').forEach(sel => sel.innerHTML = SIM.MODES.map(m => `<option>${m}</option>`).join(''));
   for (const el of $$('[data-p]')) {
     const k = el.dataset.p;
+    if (el.type === 'checkbox') {
+      el.checked = P[k] !== false;
+      el.addEventListener('change', () => { P[k] = el.checked; resimSoon(); });
+      continue;
+    }
     el.value = P[k];
     el.addEventListener('input', () => {
       const v = el.type === 'number' || el.tagName === 'SELECT' && /^\d/.test(el.value) ? parseFloat(el.value) : el.value;
@@ -262,7 +267,7 @@ function bindParams() {
   }
   renderEvents();
 }
-function refreshParamInputs() { for (const el of $$('[data-p]')) el.value = P[el.dataset.p]; renderEvents(); }
+function refreshParamInputs() { for (const el of $$('[data-p]')) { if (el.type === 'checkbox') el.checked = P[el.dataset.p] !== false; else el.value = P[el.dataset.p]; } renderEvents(); }
 function renderEvents() {
   const box = $('#events');
   box.innerHTML = (P.events || []).map((e, i) => `<div class="ev"><input type="number" step="0.1" data-et="${i}" value="${e.t}"><input type="text" data-ex="${i}" value="${(e.text || '').replace(/"/g, '&quot;')}"><button data-ed="${i}" class="icon">✕</button></div>`).join('');
@@ -275,6 +280,9 @@ $('#events').addEventListener('input', e => {
   resimSoon();
 });
 $('#events').addEventListener('click', e => { const i = e.target.dataset.ed; if (i !== undefined) { P.events.splice(+i, 1); renderEvents(); resimSoon(); } });
+const setPhases = v => { Object.assign(P, v); refreshParamInputs(); resim(); };
+$('#btnOnlyCruise').onclick = () => setPhases({ phClimb: false, phCruise: true, phLoiter: false, phRtl: false, phLand: false });
+$('#btnFullProfile').onclick = () => setPhases({ phClimb: true, phCruise: true, phLoiter: true, phRtl: true, phLand: true });
 $('#btnAddEvent').onclick = () => { P.events.push({ t: 10, text: 'PreArm: Check fence' }); renderEvents(); resimSoon(); };
 $('#btnEventHere').onclick = () => { P.events.push({ t: +(getT() - P.armAt).toFixed(1), text: 'GPS Glitch' }); renderEvents(); resimSoon(); };
 
@@ -432,11 +440,11 @@ function render() {
 let tlBase = null;
 function tlSize() {
   const r = tl.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
-  const W = Math.max(100, Math.round(r.width * dpr)), H = Math.round(110 * dpr);
+  const W = Math.max(100, Math.round(r.width * dpr)), H = Math.round(44 * dpr);
   if (tl.width !== W || tl.height !== H) { tl.width = W; tl.height = H; }
   return { W, H, dpr };
 }
-const PHASE_COL = ['#1A1F27', '#1E3A2A', '#1D2F4A', '#3A2F1A', '#3A1E2A', '#2C2140', '#1A1F27'];
+const PHASE_COL = ['#1A1F27', '#1E3A2A', '#1D2F4A', '#3A2F1A', '#3A1E2A', '#2C2140', '#1A1F27', '#2A3A3A'];
 function drawTimelineBase() {
   if (!sim) return;
   const { W, H, dpr } = tlSize();
@@ -453,25 +461,6 @@ function drawTimelineBase() {
       if (ph >= 0) { x.fillStyle = PHASE_COL[ph]; x.fillRect(tx(sim.t0 + start * sim.dt + arm), 0, tx((i - start) * sim.dt) + 1, H); }
       ph = p; start = i;
     }
-  }
-  const series = [['volt', '#E8822E'], ['curr', '#58A6FF'], ['alt', '#3FB950'], ['gs', '#D2A8FF']];
-  const pad = 8 * dpr;
-  for (const [k, col] of series) {
-    const a = sim[k];
-    let mn = Infinity, mx = -Infinity;
-    for (let i = 0; i < n; ++i) { if (a[i] < mn) mn = a[i]; if (a[i] > mx) mx = a[i]; }
-    if (k === 'volt') mn = Math.min(mn, sim.S * SIM.CHEM[P.chem].cutoff);
-    if (mx - mn < 1e-6) mx = mn + 1;
-    x.strokeStyle = col; x.lineWidth = 1.3 * dpr; x.beginPath();
-    const step = Math.max(1, Math.floor(n / W));
-    let first = true;
-    for (let i = 0; i < n; i += step) {
-      const t = sim.t0 + i * sim.dt + arm;
-      if (t < 0 || t > D) continue;
-      const yy = H - pad - (a[i] - mn) / (mx - mn) * (H - 2 * pad);
-      if (first) { x.moveTo(tx(t), yy); first = false; } else x.lineTo(tx(t), yy);
-    }
-    x.stroke();
   }
   // повідомлення
   x.fillStyle = '#fff';
@@ -490,7 +479,7 @@ function drawTimelineBase() {
   const stepS = [5, 10, 30, 60, 120, 300, 600, 1200].find(s => D / s < 14) || 1800;
   for (let s = 0; s <= D; s += stepS) { x.fillRect(tx(s), 0, 1, 5 * dpr); x.fillText(fmtT(s).replace('.0', ''), tx(s) + 2 * dpr, 16 * dpr); }
   tlBase = c;
-  $('#phaseLegend').innerHTML = SIM.PHASES.slice(1, 6).map((p, i) => `<span style="margin-right:10px"><i style="background:${PHASE_COL[i + 1]};height:8px;width:12px"></i>${p}</span>`).join('');
+  $('#phaseLegend').innerHTML = [1, 2, 3, 4, 5, 7].map(i => `<span style="margin-right:10px"><i style="background:${PHASE_COL[i]};height:8px;width:12px"></i>${SIM.PHASES[i]}</span>`).join('');
 }
 function drawTimeline() {
   const { W, H, dpr } = tlSize();
@@ -525,8 +514,8 @@ function loop(now) {
   render();
   drawTimeline();
   const t = getT(), ts = t - (+P.armAt || 0);
-  const ph = sampleNow ? SIM.PHASES[sampleNow.phase] : '';
-  $('#timeText').innerHTML = `<b>${fmtT(t)}</b> / ${fmtT(duration())} · від ARM ${fmtT(ts)} · ${ph}`;
+  const ph = !sampleNow ? '' : sampleNow.phase === 0 && P.phClimb === false ? 'До старту' : SIM.PHASES[sampleNow.phase];
+  $('#timeText').innerHTML = `<b>${fmtT(t)}</b> / ${fmtT(duration())} · від старту ${fmtT(ts)} · ${ph}`;
   if (recorder && t >= recorder.end - 0.02) stopRecording();
   updateOvSim();
   requestAnimationFrame(loop);

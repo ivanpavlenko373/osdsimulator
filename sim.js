@@ -88,6 +88,10 @@ function noiseFn(seed) {
 
 const MODES = ['STABILIZE', 'ALT_HOLD', 'LOITER', 'POSHOLD', 'AUTO', 'GUIDED', 'RTL', 'SMART_RTL', 'LAND', 'CIRCLE', 'BRAKE', 'ACRO', 'SPORT'];
 
+function phasesOn(P) {
+  return { 1: P.phClimb !== false, 2: P.phCruise !== false, 3: P.phLoiter !== false, 4: P.phRtl !== false, 5: P.phLand !== false };
+}
+
 function defaults() {
   return {
     // АКБ
@@ -101,6 +105,7 @@ function defaults() {
     // політ
     flightMin: 25, armAt: 5, alt: 120, speed: 60, course: 45, loiterPct: 15, climb: 3, descent: 1.5, accel: 2.0, turb: 0.4,
     modeClimb: 'ALT_HOLD', modeCruise: 'AUTO', modeLoiter: 'LOITER', modeRtl: 'RTL', modeLand: 'LAND',
+    phClimb: true, phCruise: true, phLoiter: true, phRtl: true, phLand: true, startPct: 100, startTimer: 0,
     homeLat: 48.4647, homeLon: 35.0462, lowCell: 0, seed: 7,
     events: [],          // [{ t: секунд від ARM, text }]
   };
@@ -113,12 +118,18 @@ function simulate(P, mediaDuration) {
   const S = Math.max(1, P.cells | 0), capAh = Math.max(0.1, P.capacity / 1000);
   const T = Math.max(30, P.flightMin * 60);
   const vc = Math.max(0.5, P.speed / 3.6), alt = Math.max(2, +P.alt);
-  const tClimb = alt / Math.max(0.3, P.climb), tDesc = alt / Math.max(0.2, P.descent);
+  // етапи: 1 зліт і набір, 2 маршрут, 3 зависання, 4 повернення, 5 посадка; вимкнені пропускаються
+  const on = phasesOn(P);
+  const order = [1, 2, 3, 4, 5].filter(k => on[k]);
+  const nextPhase = p => { for (const k of order) if (k > p) return k; return 7; };     // 7 — далі нічого: летить як летів
+  const tClimb = on[1] ? alt / Math.max(0.3, P.climb) : 0, tDesc = on[5] ? alt / Math.max(0.2, P.descent) : 0;
   const rest = Math.max(0, T - tClimb - tDesc);
-  const tLoiter = rest * clamp(P.loiterPct, 0, 100) / 100;
+  const legs = on[2] ? (on[4] ? 2 : 1) : 0;
+  const tLoiter = on[3] ? (legs ? rest * clamp(P.loiterPct, 0, 100) / 100 : rest) : 0;
   // розгін/гальмування з'їдає частину часу: рахуємо «відстань туди» так, щоб RTL уклався в той самий час
-  const tOut = Math.max(0, (rest - tLoiter) / 2);
-  const outDist = Math.max(0, vc * tOut - vc * vc / Math.max(0.3, P.accel));
+  const tOut = legs ? Math.max(0, (rest - tLoiter) / legs) : 0;
+  const outLast = on[2] && nextPhase(2) === 7, loiterLast = on[3] && nextPhase(3) === 7;
+  const outDist = outLast ? Infinity : Math.max(0, vc * tOut - vc * vc / Math.max(0.3, P.accel) / (legs === 2 ? 1 : 2));
   const t0 = -Math.max(0, +P.armAt || 0);
   const t1 = Math.max(T + 60, fin(mediaDuration) ? mediaDuration + t0 : 0) + 5;
   const nS = Math.ceil((t1 - t0) / dt) + 1;
@@ -132,9 +143,11 @@ function simulate(P, mediaDuration) {
   const mass = Math.max(0.1, +P.mass);
   const mPerDegLat = 111320, mPerDegLon = 111320 * Math.cos(P.homeLat * Math.PI / 180);
 
-  let soc = 1, mah = 0, x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0, hdg = P.course, trip = 0, flightS = 0;
+  const soc0 = clamp((P.startPct ?? 100) / 100, 0.01, 1);
+  let soc = soc0, mah = P.capacity * (1 - soc0), x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0, hdg = P.course, trip = 0,
+      flightS = Math.max(0, +P.startTimer || 0);
   let phase = 0;           // 0 — на землі до ARM, 1 набір, 2 туди, 3 зависання, 4 RTL, 5 посадка, 6 приземлився
-  let phaseT = 0, vmax = 0, lowSent = false, critSent = false, depletedAt = NaN, cantHover = false, maxThr = 0, maxI = 0;
+  let phaseT = 0, vmax = soc0 < 1 || !on[1] ? ocvCell(P.chem, 1) * S : 0, lowSent = false, critSent = false, depletedAt = NaN, cantHover = false, maxThr = 0, maxI = 0;
   let hoverI = NaN, hoverThr = NaN, hoverRpm = NaN, hoverPw = NaN, cruiseI = NaN;
   let prevAx = 0, prevAy = 0, landedAt = NaN;
   const lowCell = P.lowCell > 0 ? +P.lowCell : chem.cutoff + 0.2;
@@ -146,17 +159,20 @@ function simulate(P, mediaDuration) {
   for (let i = 0; i < nS; ++i) {
     const t = t0 + i * dt;
     // ---- фаза ----
-    if (phase === 0 && t >= 0) { phase = 1; phaseT = 0; say(t, 'Arming motors'); }
-    if (phase === 1 && z >= alt - 0.5) { phase = outDist > 1 ? 2 : 3; phaseT = 0; }
-    if (phase === 2) {
-      const along = x * ux + y * uy;
-      if (along >= outDist) { phase = 3; phaseT = 0; }
+    if (phase === 0 && i === 0 && !on[1]) {
+      // без зльоту: з першої секунди вже на висоті й (якщо є маршрут) на крейсерській
+      z = alt;
+      if (order[0] === 2) { vx = ux * vc; vy = uy * vc; }
     }
-    if (phase === 3 && phaseT >= tLoiter) { phase = 4; phaseT = 0; }
-    if (phase === 4 && Math.hypot(x, y) < 1.5 && Math.hypot(vx, vy) < 0.5) { phase = 5; phaseT = 0; }
+    if (phase === 0 && t >= 0) { phase = nextPhase(0); phaseT = 0; if (on[1]) say(t, 'Arming motors'); }
+    if (phase === 1 && z >= alt - 0.5) { phase = nextPhase(1); phaseT = 0; }
+    if (phase === 2 && x * ux + y * uy >= outDist) { phase = nextPhase(2); phaseT = 0; }
+    if (phase === 3 && !loiterLast && phaseT >= tLoiter) { phase = nextPhase(3); phaseT = 0; }
+    if (phase === 4 && Math.hypot(x, y) < 1.5 && Math.hypot(vx, vy) < 0.5) { phase = nextPhase(4); phaseT = 0; }
     if (phase === 5 && z <= 0.02 && phaseT > 1) { phase = 6; phaseT = 0; landedAt = t; say(t, 'Disarming motors'); }
     phaseT += dt;
-    const armed = phase >= 1 && phase <= 5;
+    const frozen = phase === 0 && !on[1];      // до моменту старту у відео — стоп-кадр у повітрі
+    const armed = (phase >= 1 && phase <= 5) || phase === 7 || frozen;
 
     // ---- команда швидкості ----
     let cvx = 0, cvy = 0, cvz = 0;
@@ -170,7 +186,7 @@ function simulate(P, mediaDuration) {
       cvx = ux * v - uy * corr; cvy = uy * v + ux * corr;
       cvz = (alt - z) * 0.5;
     }
-    if (phase === 3) { cvx = -vx * 0; cvy = 0; cvz = (alt - z) * 0.5; }
+    if (phase === 3 || phase === 7) { cvx = 0; cvy = 0; cvz = (alt - z) * 0.5; }
     if (phase === 4) {
       const dist = Math.hypot(x, y);
       const v = Math.min(vc, Math.sqrt(Math.max(0, 2 * P.accel * 0.8 * dist)));
@@ -182,10 +198,11 @@ function simulate(P, mediaDuration) {
       cvz = -(z > 10 ? P.descent : Math.max(0.3, Math.min(P.descent, 0.5)));     // останні 10 м — повільно, як LAND_SPEED
     }
     if (!armed) { vx = vy = vz = 0; cvx = cvy = cvz = 0; }
+    if (frozen) { cvx = vx; cvy = vy; cvz = 0; }
 
     // ---- динаміка: обмеження прискорення + інерція ----
     let ax = 0, ay = 0, az = 0;
-    if (armed) {
+    if (armed && !frozen) {
       const ex = cvx - vx, ey = cvy - vy, eh = Math.hypot(ex, ey);
       const amax = Math.max(0.3, P.accel);
       const a = Math.min(amax, eh / 1.0);
@@ -246,8 +263,10 @@ function simulate(P, mediaDuration) {
       if (phase === 3 && phaseT > 3 && !fin(hoverI)) { hoverI = I; hoverThr = thr; hoverRpm = rpm; hoverPw = Pel; }
       if (phase === 2 && gs > vc * 0.97 && !fin(cruiseI)) cruiseI = I;
     }
-    soc = Math.max(0, soc - I * dt / 3600 / capAh);
-    mah += I * dt / 3.6;
+    if (!frozen) {
+      soc = Math.max(0, soc - I * dt / 3600 / capAh);
+      mah += I * dt / 3.6;
+    }
     if (soc <= 0.001 && !fin(depletedAt) && armed) depletedAt = t;
     const cellV = V / S;
     if (armed && !lowSent && cellV < lowCell && phaseT > 1) { lowSent = true; say(t, `Battery 1 is low ${V.toFixed(2)}V used ${Math.round(mah)} mAh`); }
@@ -278,7 +297,7 @@ function simulate(P, mediaDuration) {
   return out;
 }
 
-const PHASES = ['На землі', 'Набір висоти', 'Маршрут', 'Зависання', 'Повернення', 'Посадка', 'Приземлився'];
+const PHASES = ['На землі', 'Набір висоти', 'Маршрут', 'Зависання', 'Повернення', 'Посадка', 'Приземлився', 'Утримання'];
 
 // Значення в момент t (секунди від ARM) — для OSD
 function sample(sim, t, P) {
@@ -287,8 +306,9 @@ function sample(sim, t, P) {
   const L = k => sim[k][i] + (sim[k][j] - sim[k][i]) * a;
   const hd = (() => { let d0 = sim.hdg[i], d1 = sim.hdg[j]; let dd = ((d1 - d0 + 540) % 360) - 180; return (d0 + dd * a + 360) % 360; })();
   const phase = sim.phase[i];
-  const modes = [null, P.modeClimb, P.modeCruise, P.modeLoiter, P.modeRtl, P.modeLand, P.modeLand];
-  const mode = phase === 0 ? P.modeClimb : modes[phase];
+  const modes = [null, P.modeClimb, P.modeCruise, P.modeLoiter, P.modeRtl, P.modeLand, P.modeLand, P.modeLoiter];
+  const on = phasesOn(P), first = [1, 2, 3, 4, 5].find(k => on[k]) || 7;
+  const mode = phase === 0 ? modes[on[1] ? 1 : first] : modes[phase];
   // останнє повідомлення до t
   let msg = '', msgAge = -1;
   for (const m of sim.messages) { if (m.t <= t + 1e-6) { msg = m.text; msgAge = t - m.t; } else break; }
