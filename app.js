@@ -47,9 +47,22 @@ function applyProject(s, quiet) {
 }
 
 // ---------- медіа ----------
+// Таймлайн — увесь політ (ARM + посадка + 15 с); відео на фоні крутиться по колу
 function duration() {
-  if (media.kind === 'video' && fin(video.duration)) return video.duration;
   return Math.max(10, (+P.armAt || 0) + (sim && fin(sim.summary.landedAt) ? sim.summary.landedAt : P.flightMin * 60) + 15);
+}
+const videoLen = () => media.kind === 'video' && fin(video.duration) && video.duration > 0.1 ? video.duration : NaN;
+// Позиція у відео для часу таймлайну t; force — виставити навіть без великого розходження (після перемотування)
+function syncVideo(force) {
+  const vd = videoLen();
+  if (!fin(vd)) return;
+  const want = clock.t % vd;
+  let diff = Math.abs(video.currentTime - want);
+  diff = Math.min(diff, vd - diff);          // перехід через кінець кола — не розходження
+  const fast = clock.playing && clock.rate > 16;
+  if (force || fast || diff > 0.3 || !clock.playing) {
+    if (Math.abs(video.currentTime - want) > 0.02) video.currentTime = want;
+  }
 }
 function setCanvasSize(w, h) {
   // великі фото зменшуємо до 4K по довшій стороні
@@ -77,8 +90,8 @@ function openMedia(file) {
     video.onloadedmetadata = () => {
       media = { kind: 'video', img: null, name: file.name, w: video.videoWidth, h: video.videoHeight };
       setCanvasSize(video.videoWidth || 1920, video.videoHeight || 1080);
-      clock.t = 0; video.currentTime = 0; clock.playing = false;
-      resim(); toast(`Відео: ${file.name} · ${video.videoWidth}×${video.videoHeight} · ${fmtT(video.duration)}`);
+      video.loop = true; play(false); seek(0);
+      resim(); toast(`Відео: ${file.name} · ${video.videoWidth}×${video.videoHeight} · ${fmtT(video.duration)} · по колу до кінця польоту`, 3500);
     };
     video.onerror = () => toast('Браузер не відкрив це відео (кодек?). Спробуйте MP4 H.264 / WebM.', 4000);
   }
@@ -90,17 +103,19 @@ function noMedia() {
 }
 
 // ---------- час ----------
-function getT() { return media.kind === 'video' ? video.currentTime : clock.t; }
+function getT() { return clock.t; }
 function seek(t) {
   t = Math.max(0, Math.min(duration(), t));
   clock.t = t;
-  if (media.kind === 'video') video.currentTime = t;
+  syncVideo(true);
 }
 function play(on) {
   clock.playing = on;
   if (media.kind === 'video') {
+    video.loop = true;
     video.playbackRate = Math.min(16, clock.rate);
-    if (on) { if (video.currentTime >= video.duration - 0.05) video.currentTime = 0; video.play().catch(() => {}); } else video.pause();
+    if (on && clock.t >= duration() - 0.05) seek(0);
+    if (on && clock.rate <= 16) video.play().catch(() => {}); else video.pause();
   }
   clock.last = performance.now();
   $('#btnPlay').textContent = on ? '❚❚' : '▶';
@@ -461,6 +476,12 @@ function drawTimelineBase() {
   // повідомлення
   x.fillStyle = '#fff';
   for (const m of sim.messages) { const px = tx(m.t + arm); x.fillRect(px - 1, 0, 2 * dpr, 8 * dpr); }
+  // кола відео
+  const vd = videoLen();
+  if (fin(vd) && vd < D) {
+    x.fillStyle = 'rgba(255,255,255,.18)';
+    for (let s = vd; s < D; s += vd) x.fillRect(tx(s), 0, Math.max(1, dpr), H);
+  }
   // ARM
   x.fillStyle = '#FF5252'; x.fillRect(tx(arm) - dpr, 0, 2 * dpr, H);
   x.font = `${10 * dpr}px sans-serif`; x.fillText('ARM', tx(arm) + 3 * dpr, H - 4 * dpr);
@@ -495,11 +516,11 @@ window.addEventListener('resize', () => { tlBase = null; });
 
 // ---------- цикл ----------
 function loop(now) {
-  if (clock.playing && media.kind !== 'video') {
+  if (clock.playing) {
     clock.t += (now - clock.last) / 1000 * clock.rate;
     if (clock.t >= duration()) { clock.t = duration(); if (!recorder) play(false); }
   }
-  if (media.kind === 'video' && clock.playing && video.ended && !recorder) play(false);
+  syncVideo(false);
   clock.last = now;
   render();
   drawTimeline();
@@ -568,7 +589,7 @@ function startRecording() {
   clock.rate = 1; $('#rate').value = '1';
   seek(a);
   const go = () => { recorder = { rec, end: b }; rec.start(250); play(true); $('#rec').classList.add('show'); $('#btnRec').classList.add('on'); };
-  if (media.kind === 'video') video.addEventListener('seeked', go, { once: true }); else go();
+  if (media.kind === 'video' && video.seeking) video.addEventListener('seeked', go, { once: true }); else go();
 }
 function stopRecording() {
   if (!recorder) return;
@@ -625,7 +646,7 @@ $('#btnPlay').onclick = () => play(!clock.playing);
 $('#btnStart').onclick = () => seek(0);
 $('#btnBack').onclick = () => seek(getT() - 1);
 $('#btnFwd').onclick = () => seek(getT() + 1);
-$('#rate').onchange = e => { clock.rate = parseFloat(e.target.value); if (media.kind === 'video') video.playbackRate = Math.min(16, clock.rate); };
+$('#rate').onchange = e => { clock.rate = parseFloat(e.target.value); if (media.kind === 'video') play(clock.playing); };
 $('#btnArmHere').onclick = () => { P.armAt = +getT().toFixed(2); refreshParamInputs(); resim(); toast('ARM = ' + fmtT(P.armAt)); };
 $('#btnShot').onclick = () => exportPng(false);
 $('#btnRec').onclick = () => { if (recorder) stopRecording(); else startRecording(); };
