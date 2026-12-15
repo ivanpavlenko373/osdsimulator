@@ -416,7 +416,9 @@ function drawSynth(c, w, h, s, t, width) {
   const mLon = 111320 * Math.cos(P.homeLat * Math.PI / 180);
   synth.render(c, w, h, {
     x: (s.lon - P.homeLon) * mLon, y: (s.lat - P.homeLat) * 111320, z: s.altRel,
-    hdg: s.heading, pitch: s.pitch + (+P.camTilt || 0), roll: s.roll, time: t,
+    // легке тремтіння камери в польоті (вібрації рами)
+    hdg: s.heading, pitch: s.pitch + (+P.camTilt || 0) + (s.armed && s.altRel > 1 ? 0.12 * Math.sin(t * 41) + 0.08 * Math.sin(t * 67 + 1) : 0),
+    roll: s.roll + (s.armed && s.altRel > 1 ? 0.1 * Math.sin(t * 53 + 2) + 0.06 * Math.sin(t * 89) : 0), time: t,
   }, { fov: +P.camFov || 90, width });
 }
 function drawBackground(c, w, h, hiRes) {

@@ -88,6 +88,11 @@ function noiseFn(seed) {
 
 const MODES = ['STABILIZE', 'ALT_HOLD', 'LOITER', 'POSHOLD', 'AUTO', 'GUIDED', 'RTL', 'SMART_RTL', 'LAND', 'CIRCLE', 'BRAKE', 'ACRO', 'SPORT'];
 
+function hash01(n, seed) {
+  let h = (Math.imul(n | 0, 374761393) + Math.imul((seed | 0) + 1, 668265263)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
 function phasesOn(P) {
   return { 1: P.phClimb !== false, 2: P.phCruise !== false, 3: P.phLoiter !== false, 4: P.phRtl !== false, 5: P.phLand !== false };
 }
@@ -104,7 +109,8 @@ function defaults() {
     rm: 0, i0: 0, cda: 0, ct: 0, cp: 0,
     // політ
     flightMin: 25, armAt: 5, alt: 120, speed: 60, course: 45, loiterPct: 15, climb: 3, descent: 1.5, accel: 2.0, turb: 0.4,
-    modeClimb: 'ALT_HOLD', modeCruise: 'AUTO', modeLoiter: 'LOITER', modeRtl: 'RTL', modeLand: 'LAND',
+    modeClimb: 'ALT_HOLD', modeCruise: 'AUTO', modeLoiter: 'CIRCLE', modeRtl: 'RTL', modeLand: 'LAND',
+    turnDeg: 40, legKm: 1.5, loiterR: 150, climbFwd: true,
     camFov: 90, camTilt: -10, bgRes: 800,
     phClimb: true, phCruise: true, phLoiter: true, phRtl: true, phLand: true, startPct: 100, startTimer: 0,
     homeLat: 48.4647, homeLon: 35.0462, lowCell: 0, seed: 7,
@@ -130,9 +136,45 @@ function simulate(P, mediaDuration) {
   // розгін/гальмування з'їдає частину часу: рахуємо «відстань туди» так, щоб RTL уклався в той самий час
   const tOut = legs ? Math.max(0, (rest - tLoiter) / legs) : 0;
   const outLast = on[2] && nextPhase(2) === 7, loiterLast = on[3] && nextPhase(3) === 7;
-  const outDist = outLast ? Infinity : Math.max(0, vc * tOut - vc * vc / Math.max(0.3, P.accel) / (legs === 2 ? 1 : 2));
+  // маршрут: відрізки legM з курсом course ± turn (випадково, але відтворювано за seed)
+  const legM = Math.max(100, (+P.legKm || 1.5) * 1000), turn = clamp(+P.turnDeg || 0, 0, 170);
+  const legH = [], legS = [[0, 0]];
+  const legDir = k => {
+    while (legH.length <= k) {
+      const n = legH.length;
+      const hd = (P.course + (n === 0 ? 0 : (hash01(n, P.seed) * 2 - 1) * turn)) * Math.PI / 180;
+      legH.push([Math.sin(hd), Math.cos(hd)]);
+      const st = legS[n];
+      legS.push([st[0] + legH[n][0] * legM, st[1] + legH[n][1] * legM]);
+    }
+    return legH[k];
+  };
+  const pathPoint = sAlong => {
+    const k = Math.max(0, Math.floor(sAlong / legM)), u = legDir(k), st = legS[k], l = sAlong - k * legM;
+    return [st[0] + u[0] * l, st[1] + u[1] * l];
+  };
+  // набір висоти в русі: скільки пролетить, поки набирає висоту
+  const climbFwd = on[1] && on[2] && P.climbFwd !== false;
+  const Dc = climbFwd ? vc * Math.max(0, tClimb - 10 / Math.max(0.3, P.climb) - vc / (2 * Math.max(0.3, P.accel))) : 0;
+  // відстань по маршруту «туди» так, щоб політ туди + коло + повернення навпростець уклались у заданий час
+  let outDist = Infinity;
+  if (!outLast) {
+    const budget = rest - tLoiter, over = vc / Math.max(0.3, P.accel);
+    if (legs === 1) outDist = Math.max(0, Dc + vc * (budget - over / 2));
+    else {
+      let lo = 0, hi = vc * Math.max(1, budget) + Dc;
+      for (let it = 0; it < 40; ++it) {
+        const mid = (lo + hi) / 2, p = pathPoint(mid);
+        const tt = (Math.max(0, mid - Dc) + Math.hypot(p[0], p[1])) / vc + over;
+        if (tt > budget) hi = mid; else lo = mid;
+      }
+      outDist = lo;
+    }
+  }
+  let legK = 0, along = 0, orbitC = null;
+  const loiterR = Math.max(0, +P.loiterR || 0);
   const t0 = -Math.max(0, +P.armAt || 0);
-  const t1 = Math.max(T + 60, fin(mediaDuration) ? mediaDuration + t0 : 0) + 5;
+  const t1 = Math.max(T * 1.25 + 60, fin(mediaDuration) ? mediaDuration + t0 : 0) + 5;
   const nS = Math.ceil((t1 - t0) / dt) + 1;
   const F = k => new Float32Array(nS);
   const out = { t0, dt, n: nS, T, d, S, keys: ['alt', 'gs', 'volt', 'curr', 'pct', 'mah', 'roll', 'pitch', 'hdg', 'lat', 'lon', 'trip', 'rpm', 'thr', 'pw'] };
@@ -167,8 +209,22 @@ function simulate(P, mediaDuration) {
     }
     if (phase === 0 && t >= 0) { phase = nextPhase(0); phaseT = 0; if (on[1]) say(t, 'Arming motors'); }
     if (phase === 1 && z >= alt - 0.5) { phase = nextPhase(1); phaseT = 0; }
-    if (phase === 2 && x * ux + y * uy >= outDist) { phase = nextPhase(2); phaseT = 0; }
+    // поступ по маршруту: проєкція на поточний відрізок
+    {
+      let u = legDir(legK), st = legS[legK];
+      let p = (x - st[0]) * u[0] + (y - st[1]) * u[1];
+      // наступний відрізок: пройшли кінець поточного або вже біля точки повороту (крутий поворот)
+      for (let guard = 0; guard < 50; ++guard) {
+        legDir(legK + 1);
+        const nx = legS[legK + 1][0] - x, ny = legS[legK + 1][1] - y;
+        if (p < legM && Math.hypot(nx, ny) > Math.max(25, Math.hypot(vx, vy) * 2)) break;
+        legK++; u = legDir(legK); st = legS[legK]; p = (x - st[0]) * u[0] + (y - st[1]) * u[1];
+      }
+      along = Math.max(along, legK * legM + Math.max(0, p));
+    }
+    if (phase === 2 && along >= outDist) { phase = nextPhase(2); phaseT = 0; }
     if (phase === 3 && !loiterLast && phaseT >= tLoiter) { phase = nextPhase(3); phaseT = 0; }
+    if (phase !== 3) orbitC = null;
     if (phase === 4 && Math.hypot(x, y) < 1.5 && Math.hypot(vx, vy) < 0.5) { phase = nextPhase(4); phaseT = 0; }
     if (phase === 5 && z <= 0.02 && phaseT > 1) { phase = 6; phaseT = 0; landedAt = t; say(t, 'Disarming motors'); }
     phaseT += dt;
@@ -177,17 +233,34 @@ function simulate(P, mediaDuration) {
 
     // ---- команда швидкості ----
     let cvx = 0, cvy = 0, cvz = 0;
-    if (phase === 1) cvz = Math.min(P.climb, Math.max(0.5, (alt - z) * 0.8));
-    if (phase === 2) {
-      const along = x * ux + y * uy, remain = outDist - along;
-      const v = Math.min(vc, Math.sqrt(Math.max(0, 2 * P.accel * 0.8 * remain)) + 0.3);
-      // утримання лінії курсу
-      const cross = x * uy - y * ux;
-      const corr = clamp(cross * 0.2, -3, 3);        // cross > 0 — праворуч від лінії
-      cvx = ux * v - uy * corr; cvy = uy * v + ux * corr;
-      cvz = (alt - z) * 0.5;
+    // слідування маршрутом: ціль — точка попереду на маршруті (pure pursuit), повороти виходять плавні, з креном
+    const followRoute = vmax0 => {
+      const remain = outDist - along;
+      const v = Math.min(vmax0, Math.sqrt(Math.max(0, 2 * P.accel * 0.8 * remain)) + 0.3);
+      const look = Math.max(25, Math.hypot(vx, vy) * 4);
+      const tp = pathPoint(Math.min(along + look, outDist === Infinity ? along + look : Math.max(along, outDist)));
+      const ex = tp[0] - x, ey = tp[1] - y, ed = Math.hypot(ex, ey);
+      if (ed > 0.5) { cvx = ex / ed * v; cvy = ey / ed * v; }
+    };
+    if (phase === 1) {
+      cvz = Math.min(P.climb, Math.max(0.5, (alt - z) * 0.8));
+      if (climbFwd && z > 10) followRoute(vc);
     }
-    if (phase === 3 || phase === 7) { cvx = 0; cvy = 0; cvz = (alt - z) * 0.5; }
+    if (phase === 2) { followRoute(vc); cvz = (alt - z) * 0.5; }
+    if (phase === 3 || phase === 7) {
+      cvx = 0; cvy = 0; cvz = (alt - z) * 0.5;
+      if (phase === 3 && loiterR > 5) {
+        // коло навколо точки: центр праворуч від напрямку руху, поворот за годинниковою
+        if (!orbitC) {
+          const sp = Math.hypot(vx, vy), hx0 = sp > 1 ? vx / sp : Math.sin(hdg * Math.PI / 180), hy0 = sp > 1 ? vy / sp : Math.cos(hdg * Math.PI / 180);
+          orbitC = [x + hy0 * loiterR, y - hx0 * loiterR];
+        }
+        const rx = x - orbitC[0], ry = y - orbitC[1], rd = Math.max(0.1, Math.hypot(rx, ry));
+        const vo = Math.min(vc, Math.sqrt(Math.max(0.3, P.accel) * 0.6 * loiterR));
+        const corr = clamp((rd - loiterR) * 0.3, -4, 4);
+        cvx = ry / rd * vo - rx / rd * corr; cvy = -rx / rd * vo - ry / rd * corr;
+      }
+    }
     if (phase === 4) {
       const dist = Math.hypot(x, y);
       const v = Math.min(vc, Math.sqrt(Math.max(0, 2 * P.accel * 0.8 * dist)));
